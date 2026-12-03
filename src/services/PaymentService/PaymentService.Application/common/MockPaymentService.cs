@@ -28,8 +28,8 @@ namespace PaymentService.Application.common
             if (string.IsNullOrEmpty(paymentIntentId) || !paymentIntentId.StartsWith("pi_mock_"))
                 return Task.FromResult(new PaymentResult(false, "Payment intent not found"));
 
-            // Simulate 10% failure rate
-            bool success = Random.Shared.Next(0, 10) > 1;
+            // Simulate a 10% failure rate: Next(0, 10) returns 0-9, so only 0 fails.
+            bool success = Random.Shared.Next(0, 10) > 0;
 
             return Task.FromResult(new PaymentResult(
                 success,
