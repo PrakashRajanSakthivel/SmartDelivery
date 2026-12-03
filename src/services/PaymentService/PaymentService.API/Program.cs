@@ -1,7 +1,7 @@
+using PaymentService.Infra;
 using Serilog;
 using Shared.ServiceDefaults;
-using PaymentService.Application.common;
-using PaymentService.Application.Payment.CommandHandlers;
+using SharedSvc.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,13 +11,19 @@ try
 {
     Log.Information("Starting up the Payment Service");
 
-    builder.Services.AddSingleton<IPaymentService, MockPaymentService>();
-
-    builder.Services.AddMediatR(cfg =>
-        cfg.RegisterServicesFromAssembly(typeof(CreatePaymentIntentCommandHandler).Assembly));
+    builder.Services.AddPaymentServiceInfrastructure(builder.Configuration);
+    builder.Services.AddCustomHealthChecks(new CustomHealthCheckOptions
+    {
+        ServiceName = "PaymentService",
+        DatabaseConnectionString = builder.Configuration.GetConnectionString("PaymentDatabase"),
+        ElasticsearchUri = builder.Configuration["Elasticsearch:Uri"],
+        EnableDatabaseCheck = true,
+        EnableElasticsearchCheck = true
+    });
 
     var app = builder.Build();
 
+    app.UseCustomHealthChecks("PaymentService");
     app.UseServiceDefaults(builder.Configuration);
 
     app.Run();
