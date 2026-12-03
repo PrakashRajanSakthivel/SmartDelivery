@@ -1,6 +1,8 @@
 # SmartDelivery — Microservices Platform
 
-> **.NET 10** · **Clean Architecture + CQRS** · **k3s / Istio** · **Angular 19** · **Last updated: 2025-08**
+> **.NET 10** · **Clean Architecture + CQRS** · **k3s / Istio** · **Angular 18**
+>
+> Infrastructure, CI/CD, runbooks and chaos testing: **[SmartDeliveryInfra](https://github.com/PrakashRajanSakthivel/SmartDeliveryInfra)**
 
 ## 📋 Table of Contents
 - [Overview](#overview)
@@ -34,10 +36,10 @@ Cloudflare → Istio IngressGateway → 5 .NET 10 microservices (Istio sidecar m
 ```mermaid
 flowchart TB
     subgraph Client["Client"]
-        UI[Angular 19 SPA]
+        UI[Angular 18 SPA]
     end
 
-    subgraph Cluster["k3s Cluster — Hetzner CX22"]
+    subgraph Cluster["k3s Cluster — Hetzner (sd-master + sd-worker-0)"]
         subgraph Mesh["Istio Service Mesh (istio-system)"]
             GW[Istio IngressGateway\nNodePort 30774]
         end
@@ -70,7 +72,6 @@ flowchart TB
     GW --> Cart
     GW --> Payment
     Order -->|validate restaurant| Restaurant
-    Order -->|trigger payment| Payment
     Services -->|structured logs| ES
     ES --> Kibana
     Services -->|metrics| Prometheus
@@ -158,7 +159,7 @@ sequenceDiagram
 **Key Features**:
 - User login and registration
 - HS256 JWT (8h expiry) consumed by all services
-- EF Core + SQL Server user store with seed data (`admin` / `password123`)
+- EF Core + SQL Server user store with seeded demo users
 
 **Domain Entities**:
 - `User`: username, password hash, `AuthProvider` enum (EmailPassword / Google)
@@ -209,7 +210,7 @@ sequenceDiagram
 **Purpose**: Payment intent and confirmation (mock)
 
 **Key Features**:
-- Simulates 10% random failure rate — realistic enough for demo
+- Simulates random payment failures — realistic enough for demo
 - No external payment provider needed
 - Full domain model in place for future Stripe integration
 
@@ -222,7 +223,6 @@ sequenceDiagram
 
 #### Authentication & Identity
 - ✅ JWT login + registration (HS256, 8h expiry)
-- ✅ Seed user: `admin` / `password123`
 - ✅ Token validated by all 5 services
 
 #### Order Management
@@ -243,7 +243,7 @@ sequenceDiagram
 
 #### Payment Processing
 - ✅ Payment intent creation
-- ✅ Payment confirmation with 10% simulated failure
+- ✅ Payment confirmation with simulated random failures
 - ✅ Transaction records per order
 
 ### Technical Features
@@ -271,7 +271,7 @@ sequenceDiagram
 ### Backend
 - **Framework**: .NET 10 · ASP.NET Core
 - **Architecture**: Clean Architecture + CQRS
-- **ORM**: Entity Framework Core 9
+- **ORM**: Entity Framework Core 10
 - **Database**: SQL Server (per-service)
 - **Messaging**: MediatR
 - **Validation**: FluentValidation
@@ -281,18 +281,18 @@ sequenceDiagram
 - **Documentation**: Swagger / OpenAPI
 
 ### Frontend
-- **Framework**: Angular 19 · TypeScript
+- **Framework**: Angular 18 · TypeScript
 - **UI Library**: Angular Material
 - **Build**: Angular CLI
 
 ### Infrastructure
-- **Cluster**: k3s v1.33 · single node · 4 vCPU / 7.5 GiB (Hetzner CX22)
+- **Cluster**: k3s v1.33 · two Hetzner CX22 nodes (`sd-master` + `sd-worker-0`)
 - **Service Mesh**: Istio 1.25.2 (Helm) · sidecar on all 5 services · permissive mTLS
 - **Ingress**: Istio IngressGateway + VirtualService prefix routing
 - **Containerization**: Docker · GHCR image registry
 - **Observability**: Prometheus · Grafana · Jaeger (OTLP, 100% sampling) · Kiali
 - **Logging stack**: Elasticsearch + Kibana (`logging` namespace)
-- **CI/CD**: GitHub Actions — per-service build + release workflows
+- **CI/CD**: GitHub Actions — per-service build + release workflows, EF Core migration pipeline
 
 ### Shared Libraries
 | Library | Responsibility |
@@ -436,7 +436,7 @@ erDiagram
 
 ## 📡 API Endpoints
 
-All routes are exposed through Istio IngressGateway at `http://api.smartdelivery.local` (NodePort 30774). Each prefix is stripped and forwarded to the matching service.
+All routes are exposed through the Istio IngressGateway (public API: `https://smartdeliveryapi.rajanhub.com`, behind Cloudflare). Each service prefix (`/authservice`, `/orderservice`, …) is stripped by the VirtualService and forwarded to the matching service.
 
 ### AuthService — `/authservice/api/auth`
 
@@ -480,7 +480,7 @@ All routes are exposed through Istio IngressGateway at `http://api.smartdelivery
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | POST | `/api/payments/intents` | ✅ | Create payment intent |
-| POST | `/api/payments/confirm` | ✅ | Confirm payment (10% mock failure) |
+| POST | `/api/payments/confirm` | ✅ | Confirm payment (mock, random failures) |
 
 ## 🚀 Deployment
 
@@ -489,16 +489,16 @@ All routes are exposed through Istio IngressGateway at `http://api.smartdelivery
 See the **infrastructure repo** for the full runbook: [`SmartDeliveryInfra`](https://github.com/PrakashRajanSakthivel/SmartDeliveryInfra).
 
 ```
-Cluster:  k3s v1.33 · sd-master · Hetzner CX22 (4 vCPU / 7.5 GiB)
+Cluster:  k3s v1.33 · sd-master + sd-worker-0 · Hetzner CX22
 Ingress:  Istio IngressGateway → NodePort 30774
-CI/CD:    GitHub Actions → build → push GHCR → kubectl apply
+CI/CD:    GitHub Actions (manual dispatch) → build → push GHCR → kubectl apply
 ```
 
 ### CI/CD Pipeline
 
 ```mermaid
 flowchart LR
-    Push[git push main] --> BW[Per-service\nbuild workflow]
+    Push[Manual dispatch\nchoose branch] --> BW[Per-service\nbuild workflow]
     BW --> Build[dotnet build / test]
     Build --> Docker[docker build\n+ push GHCR]
     Docker --> RW[Per-service\nrelease workflow]
@@ -581,9 +581,17 @@ ENTRYPOINT ["dotnet", "OrderService.API.dll"]
    # CartService
    cd src/services/CartService/CartService.API
    dotnet ef database update
+
+   # PaymentService
+   cd src/services/PaymentService/PaymentService.API
+   dotnet ef database update
    ```
 
-5. **Run services** (separate terminals)
+5. **Run services**: all at once with hot reload and a test menu:
+   ```powershell
+   ./scripts/run-smartdelivery.ps1
+   ```
+   or one per terminal:
    ```bash
    # AuthService
    cd src/services/AuthService/AuthService.API && dotnet run
@@ -617,11 +625,8 @@ docker-compose up --build
 ### Testing
 
 ```bash
-# Unit tests
+# Repository and order-processing flow tests
 dotnet test OrderService.Infra.Test
-
-# E2E tests
-cd Automation.E2E && dotnet test
 ```
 
 ## 📊 Observability
@@ -643,18 +648,18 @@ Every log line carries a `CorrelationId` that links it to the matching Jaeger tr
 - `ExceptionHandlingMiddleware` on all services (no raw stack traces leak to clients)
 - Input validation via FluentValidation (Order + Restaurant; Cart deferred)
 - SQL injection prevention through EF Core parameterised queries
-- mTLS: permissive mode (acceptable for showcase; STRICT mode deferred)
+- mTLS: Istio sidecars on all services, mesh in **permissive** mode (no `PeerAuthentication` yet; STRICT deferred)
 
 ## 🚧 Deferred Decisions
 
-These are intentional deferals — not missing features:
+These are intentional deferrals — not missing features:
 
 | Component | Reason Deferred |
 |-----------|----------------|
 | **Redis cache** | SQL Server is fast enough for demo scale |
 | **YARP API Gateway** | Istio IngressGateway already handles routing; YARP adds BFF aggregation (next milestone) |
 | **RabbitMQ / Kafka** | Synchronous HTTP is sufficient for showcase; events flagged as next milestone |
-| **Real payment provider** | Mock 10% failure rate demonstrates the contract without Stripe dependency |
+| **Real payment provider** | Mock with random failures demonstrates the contract without Stripe dependency |
 | **mTLS STRICT** | Permissive is fine for showcase; document as known gap |
 | **NotificationService** | Requires event bus — logical to add with messaging milestone |
 
@@ -673,12 +678,9 @@ SmartDelivery/
 │   │   ├── Shared.Data/          # IRepository · BaseRepository · IUnitOfWork
 │   │   └── SharedSvc/            # AddServiceDefaults · UseServiceDefaults
 │   └── Dockerfiles/              # Per-service Dockerfiles
-├── frontend/                     # Angular 19 SPA
-├── Automation.E2E/               # End-to-end tests
+├── frontend/                     # Angular 18 SPA
 ├── OrderService.Infra.Test/      # Unit tests
-├── scripts/                      # DB seed + local run scripts
-├── docker-compose.yml
-├── TECH_SPEC.md                  # Architecture decisions and patterns
-└── SHOWCASE_STATUS.md            # Current build status
+├── scripts/                      # Restaurant seed SQL + local run script
+└── docker-compose.yml
 
 ```
